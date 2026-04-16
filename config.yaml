@@ -1,0 +1,46 @@
+# copilot-agent-poc configuration
+
+agent:
+  host: localhost
+  port: 5000
+
+repos:
+  # Path to the local Java Vert.x microservices repo
+  # Change this to your actual repo path
+  primary: ./sample_data
+  features_path: src/test/resources/features
+  step_defs_path: src/test/java/stepdefs
+  java_src_path: src/main/java
+
+matching:
+  algorithms:
+    - name: jaro_winkler
+      description: Fuzzy name matching using Jaro-Winkler distance
+      threshold: 0.85
+      java_class: JaroWinklerMatcher
+    - name: levenshtein
+      description: Edit distance based matching
+      threshold: 3
+      java_class: LevenshteinMatcher
+    - name: hard_match
+      description: Exact match on specific fields (SSN, DOB)
+      threshold: 1.0
+      java_class: HardMatcher
+
+  scoring:
+    name_weight: 0.4
+    dob_weight: 0.3
+    ssn_weight: 0.3
+    match_threshold: 0.75
+
+bdd:
+  style:
+    indent: "  "
+    tag_prefix: "@"
+    scenario_keyword: Scenario
+    outline_keyword: Scenario Outline
+  max_similar_scenarios: 5
+
+logging:
+  level: INFO
+  format: "%(asctime)s [%(levelname)s] %(name)s - %(message)s"

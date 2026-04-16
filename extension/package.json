@@ -1,0 +1,71 @@
+{
+  "name": "copilot-bdd-agent",
+  "displayName": "Copilot BDD Agent",
+  "description": "Generate and analyse BDD test cases for Java Vert.x microservices via GitHub Copilot",
+  "version": "0.1.0",
+  "publisher": "copilot-bdd-poc",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Testing"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "chatParticipants": [
+      {
+        "id": "copilot-bdd-agent.bdd",
+        "fullName": "BDD Agent",
+        "name": "bdd",
+        "description": "Generate and analyse BDD test cases for identity-matching microservices",
+        "isSticky": true,
+        "commands": [
+          {
+            "name": "generate-bdd",
+            "description": "Generate BDD scenarios from a plain-text description"
+          },
+          {
+            "name": "impact-bdd",
+            "description": "Identify BDD scenarios impacted by current code changes"
+          }
+        ]
+      }
+    ],
+    "configuration": {
+      "title": "Copilot BDD Agent",
+      "properties": {
+        "copilotBddAgent.agentUrl": {
+          "type": "string",
+          "default": "http://localhost:5000",
+          "description": "Base URL of the local BDD agent service"
+        },
+        "copilotBddAgent.repoRoot": {
+          "type": "string",
+          "default": "",
+          "description": "Absolute path to the Java microservices repo (leave blank to use workspace root)"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "lint": "eslint src --ext ts"
+  },
+  "dependencies": {
+    "node-fetch": "^3.3.2"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.85.0",
+    "@typescript-eslint/eslint-plugin": "^6.0.0",
+    "@typescript-eslint/parser": "^6.0.0",
+    "eslint": "^8.0.0",
+    "typescript": "^5.3.0"
+  }
+}
