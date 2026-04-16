@@ -1,109 +1,179 @@
 # Limitations
 
-This document describes known gaps and constraints. Being transparent about these is important for setting the right expectations during demos and evaluations.
+> This document is honest about what the tool cannot do.
+> Reading this before a demo helps you set the right expectations with stakeholders.
 
 ---
 
-## Current Limitations
+## Limitation 1 — Maximum 30 Scenarios in Impact Analysis
 
-### 1. Context Window Cap (30 scenarios)
+**What this means:**
+When you run `/impact-bdd`, the tool sends your scenarios to Copilot for analysis.
+Copilot can only process a limited amount of text in one go (called a "context window").
+To stay within this limit, the tool sends a maximum of 30 scenarios at a time.
 
-**What:** The `/impact-bdd` prompt caps at 30 scenarios to stay within Copilot's context window.
+**What happens if you have more than 30 scenarios:**
+Scenarios beyond 30 are not analysed. You will not get an error — they are silently skipped.
 
-**Impact:** Large feature suites (100+ scenarios) will have some scenarios silently dropped from analysis.
+**Is this a problem for a demo?**
+No. The sample data has fewer than 15 scenarios.
 
-**Workaround:** Pre-filter scenarios by feature file tag using `config.yaml` before building context. Full-scale solution would chunk scenarios and merge results.
+**Is this a problem for real use?**
+Depends on your team's feature suite size. If you have 50–200 scenarios, this is fine. Above that, the tool would need to be extended to process scenarios in batches.
 
----
-
-### 2. Heuristic-Based Impact Detection
-
-**What:** The mapper uses keyword overlap (not semantic understanding) to link scenarios to algorithms.
-
-**Impact:** May produce false positives (scenarios flagged as impacted when they aren't) or miss scenarios with unusual step phrasing.
-
-**Workaround:** Copilot's reasoning layer filters obvious false positives. Confidence levels indicate certainty.
-
----
-
-### 3. Java Step-Def Parsing Only
-
-**What:** Step definition parsing supports Java only. If step defs are written in Kotlin, Groovy, or Ruby, they will not be linked to scenarios.
-
-**Impact:** The `step → method` chain won't be populated; impact is detected via algorithm keywords only (still partially effective).
+**How to fix it (ask Copilot):**
+```
+In agent/context_builder.py, the prompt currently caps at 30 scenarios.
+Add chunking so that scenarios are split into batches of 25, 
+each batch is sent to Copilot separately, and the results are merged.
+```
 
 ---
 
-### 4. javalang and Java 17+ Syntax
+## Limitation 2 — Keyword-Based Matching Is Not Perfect
 
-**What:** The `javalang` library has incomplete support for sealed classes, records, and pattern matching (Java 16+).
+**What this means:**
+The tool detects which algorithm a scenario tests by looking for specific words in the step text (e.g. "name", "fuzzy", "SSN", "exact"). This is a heuristic — an educated guess, not a guarantee.
 
-**Impact:** Files using these features fall back to regex parsing, which may miss some method signatures.
+**What can go wrong:**
+- A scenario that uses unusual phrasing may not be detected as impacted when it should be (false negative)
+- A scenario that coincidentally contains the word "name" may be flagged as impacted when it isn't (false positive)
 
-**Workaround:** Regex fallback still detects ~90% of method names and all algorithm keywords.
+**How Copilot helps:**
+Copilot's reasoning layer reviews the candidates and filters out obvious false positives. Confidence levels (`high`, `medium`, `low`) indicate how certain the analysis is.
 
----
-
-### 5. Git Diff Auto-Detection Requires Local Repo
-
-**What:** The working-tree diff (`git diff HEAD`) is only available when the agent is running with access to the local git repository.
-
-**Impact:** Remote or CI scenarios require the extension to pass the diff as a string in the request body.
-
-**Workaround:** The extension supports pasting a diff directly into the chat message. The CI pipeline can call the agent HTTP endpoint with the diff from `git diff origin/main`.
+**Practical impact:**
+For a standard identity-matching codebase with consistent step phrasing, the accuracy is high. For unusual or very abstract step text, accuracy may be lower.
 
 ---
 
-### 6. No Authentication on Agent Endpoint
+## Limitation 3 — Java Step Definitions Only
 
-**What:** The Flask agent runs without authentication on localhost:5000.
+**What this means:**
+The tool parses step definition files written in Java (`@Given`, `@When`, `@Then` annotations).
 
-**Impact:** Any process on the same machine can call the agent.
+**What is not supported:**
+- Kotlin step definitions
+- Groovy step definitions
+- Ruby (Cucumber-Ruby)
+- JavaScript/TypeScript (WebdriverIO, Playwright with Cucumber)
 
-**Workaround:** Acceptable for a local POC. Production deployment would add an API key or restrict to loopback only.
+**Impact:**
+If step definitions are not in Java, the `step → method` chain cannot be built. The tool falls back to keyword-based detection (Limitation 2) for all scenarios.
 
----
-
-### 7. Single Repo at a Time
-
-**What:** `config.yaml` supports one primary repo path. Multi-repo microservices architectures require running multiple agent instances or extending the config.
-
-**Impact:** Cross-repo scenario impact (e.g., shared library change affecting downstream service BDD) is not detected.
-
----
-
-### 8. No Persistent Learning
-
-**What:** The agent does not learn from corrections or accepted/rejected scenarios over time.
-
-**Impact:** The same false positives may appear repeatedly.
-
-**Workaround:** Copilot's reasoning is stateless but accurate for the structured context provided.
+**How to fix it (ask Copilot):**
+```
+In agent/bdd_parser.py, the function parse_step_definitions reads Java files only.
+Extend it to also parse Kotlin files. Kotlin uses the same @Given/@When/@Then 
+annotation syntax as Java.
+```
 
 ---
 
-### 9. Scenario Outline Impact Granularity
+## Limitation 4 — Newer Java Syntax (Java 16+) May Cause Parse Errors
 
-**What:** Impact is detected at the scenario level, not the Examples row level.
+**What this means:**
+The `javalang` library used to parse Java files was built for Java 8–11. It may struggle with:
+- Sealed classes (Java 17)
+- Records (Java 16)
+- Pattern matching in switch (Java 21)
+- Text blocks (Java 15)
 
-**Impact:** If only some data rows in a Scenario Outline are impacted (e.g., only boundary values), the entire outline is flagged.
+**What happens:**
+The tool detects the failure and automatically switches to a regex-based parser.
+The regex parser still extracts method names and algorithm keywords reliably — it is just slightly less accurate on complex generics and annotations.
+
+**Impact:**
+Low. The POC works correctly for Java 8–17 codebases. Above Java 17, occasional methods may be missed.
 
 ---
 
-### 10. No IntelliJ Plugin (Yet)
+## Limitation 5 — Working Tree Diff Only (by Default)
 
-**What:** Only a VSCode extension is included in this POC.
+**What this means:**
+When you run `/impact-bdd`, the tool runs `git diff HEAD` — which shows changes you have made since your last commit, but have not yet committed.
 
-**Impact:** Teams using IntelliJ IDEA must call the agent HTTP API manually or via a script.
+**What this does not cover:**
+- Changes between two branches (e.g. comparing your feature branch to `main`)
+- Changes in a PR that has already been merged
+- Comparing two arbitrary commits
 
-**Path to fix:** The agent API is IDE-agnostic. An IntelliJ plugin would need to implement the same HTTP calls using the IntelliJ AI / LLM integration API.
+**How to work around it:**
+You can paste a git diff directly into the chat message:
+
+```
+@bdd /impact-bdd
+diff --git a/src/...
+... (paste the full diff here)
+```
+
+Or you can generate a diff manually and pass it to the agent:
+
+```bash
+git diff main...HEAD > my.diff
+curl -X POST http://localhost:5000/impact-bdd \
+  -H "Content-Type: application/json" \
+  -d "{\"diff\": \"$(cat my.diff | sed 's/"/\\"/g')\"}"
+```
 
 ---
 
-## Out of Scope for POC
+## Limitation 6 — Agent Has No Authentication
 
-- Automatic test execution after generation
-- PR integration (comment impacted scenarios on a pull request)
-- Support for non-Cucumber BDD frameworks (JBehave, Spock)
-- Gherkin scenario deduplication across feature files
-- Multi-language microservice support (non-Java services)
+**What this means:**
+The local agent runs on `http://localhost:5000` with no password or API key.
+
+**Impact:**
+Any program running on your laptop can call the agent and read file content from your repo.
+
+**Is this a problem for a local POC?**
+No. The agent only listens on `localhost`, so it is not accessible from outside your machine.
+
+**For production use:**
+Add a simple API key check to `orchestrator.py`. Ask Copilot:
+```
+Add a simple API key check to all Flask routes in agent/orchestrator.py.
+The key should be read from an environment variable BDD_AGENT_API_KEY.
+Return HTTP 401 if the header is missing or wrong.
+```
+
+---
+
+## Limitation 7 — Single Repo at a Time
+
+**What this means:**
+`config.yaml` points to one repository. The tool reads feature files and Java source from that one location.
+
+**What is not supported:**
+A microservices architecture where different services live in different repositories.
+For example: if `identity-service` changes a shared library that `account-service` consumes,
+the tool cannot detect that `account-service`'s BDD scenarios are impacted.
+
+**How to work around it:**
+Run two instances of the agent on different ports, each pointing to a different repo.
+Or merge the repos into one path for the purpose of analysis.
+
+---
+
+## Limitation 8 — No IntelliJ Plugin
+
+**What this means:**
+Only a VSCode extension is included. Teams using IntelliJ IDEA cannot use the chat commands.
+
+**Workaround:**
+The agent is a plain HTTP API. Any IntelliJ plugin that can make HTTP calls can talk to it.
+The agent endpoints, request format, and response format are all documented in ARCHITECTURE.md.
+
+Building an IntelliJ plugin equivalent is a separate project.
+
+---
+
+## What This Tool Is NOT Designed For
+
+| Not designed for | Explanation |
+|---|---|
+| Automatically running the generated tests | It generates Gherkin text only. You add it to your repo and run it through your normal Cucumber pipeline. |
+| Posting impact results to pull requests | The agent API can be called from CI, but the PR comment integration is not built. |
+| Non-Cucumber BDD frameworks | JBehave, Spock, and others are not supported. |
+| Languages other than Java (primary) | Python, .NET, Ruby microservices would need parser extensions. |
+| Keeping a persistent history of past analyses | Each analysis is stateless. Nothing is stored between runs. |

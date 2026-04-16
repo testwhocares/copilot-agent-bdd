@@ -1,51 +1,148 @@
 # Setup Guide
 
-## Prerequisites
-
-| Requirement | Version | Notes |
-|---|---|---|
-| Python | 3.11+ | `python3 --version` |
-| Node.js | 18+ | `node --version` |
-| npm | 9+ | `npm --version` |
-| VSCode | 1.85+ | |
-| GitHub Copilot | Active subscription | Must be signed in |
-| Git | Any recent | For diff analysis |
+> **New here?** If you are adapting this to your company's codebase, read
+> [steps_to_adapt.md](../steps_to_adapt.md) instead — it covers everything below
+> AND the adaptation steps, written for complete beginners.
 
 ---
 
-## Step 1 – Clone the Repository
+## What You Are Setting Up
+
+You are setting up two things:
+
+1. **The Agent** — a Python program that runs on your laptop and reads your code files.
+   Think of it as a helper that prepares information for Copilot.
+
+2. **The VSCode Extension** — adds two commands (`/generate-bdd` and `/impact-bdd`)
+   to your Copilot Chat window.
+
+Both need to be running at the same time for the tool to work.
+
+---
+
+## Prerequisites
+
+Before starting, make sure you have the following installed.
+
+### Python 3.11+
+
+```bash
+python3 --version
+# Should show: Python 3.11.x or higher
+```
+
+If not installed → https://python.org/downloads
+
+### Node.js 18+
+
+```bash
+node --version
+# Should show: v18.x.x or higher
+```
+
+If not installed → https://nodejs.org (click the LTS button)
+
+### Git
+
+```bash
+git --version
+# Should show: git version 2.x.x
+```
+
+If not installed → https://git-scm.com/downloads
+
+### VSCode + GitHub Copilot
+
+- VSCode: https://code.visualstudio.com
+- GitHub Copilot extension must be installed and you must be signed in
+- Test it: press `Ctrl+Alt+I` / `Cmd+Option+I` to open Copilot Chat
+
+---
+
+## Part A — Setting Up the Agent
+
+### A1 — Get the code
 
 ```bash
 git clone https://github.com/testwhocares/copilot-agent-bdd.git
 cd copilot-agent-bdd
 ```
 
----
+### A2 — Create a Python virtual environment
 
-## Step 2 – Set Up the Python Agent
+A virtual environment is a clean, isolated space for Python packages.
+It prevents conflicts with other Python projects on your machine.
 
-### Create a virtual environment (recommended)
-
+**Mac / Linux:**
 ```bash
 cd agent
 python3 -m venv .venv
-source .venv/bin/activate        # macOS/Linux
-.venv\Scripts\activate           # Windows
+source .venv/bin/activate
 ```
 
-### Install dependencies
+**Windows:**
+```bash
+cd agent
+python3 -m venv .venv
+.venv\Scripts\activate
+```
+
+Your terminal prompt will now start with `(.venv)`. This means you are inside the virtual environment. This is correct.
+
+### A3 — Install Python packages
 
 ```bash
 pip install -r requirements.txt
 ```
 
-### Verify installation
+Wait for it to finish. You will see many lines scrolling — this is normal.
+
+### A4 — Verify the installation
 
 ```bash
-python -c "import flask, yaml, javalang; print('All dependencies OK')"
+python -c "import flask, yaml; print('All good!')"
+# Should print: All good!
 ```
 
-### Start the agent
+### A5 — Configure the repo path
+
+Open `config.yaml` (in the root of `copilot-agent-bdd/`, not inside `agent/`).
+
+Find this section:
+
+```yaml
+repos:
+  primary: ./sample_data
+  features_path: src/test/resources/features
+  step_defs_path: src/test/java/stepdefs
+  java_src_path: src/main/java
+```
+
+Change `primary` to the absolute path of your Java project's root folder.
+
+**Example on Mac:**
+```yaml
+repos:
+  primary: /Users/yourname/projects/my-company-repo
+  features_path: src/test/resources/features
+  step_defs_path: src/test/java/com/mycompany/stepdefs
+  java_src_path: src/main/java
+```
+
+**Example on Windows:**
+```yaml
+repos:
+  primary: C:\projects\my-company-repo
+  features_path: src/test/resources/features
+  step_defs_path: src/test/java\com\mycompany\stepdefs
+  java_src_path: src\main\java
+```
+
+> **Not sure of the paths?** Open your Java repo in a file explorer.
+> Find where your `.feature` files live. The part of the path after the repo root
+> is your `features_path`.
+
+### A6 — Start the agent
 
 ```bash
 python orchestrator.py
@@ -53,42 +150,62 @@ python orchestrator.py
 
 Expected output:
 ```
-2024-xx-xx [INFO] Starting Copilot BDD Agent on localhost:5000
+INFO - Starting Copilot BDD Agent on localhost:5000
  * Running on http://127.0.0.1:5000
 ```
 
-### Test the agent
+**Keep this terminal window open.** The agent must stay running while you use the Copilot commands.
+
+### A7 — Test the agent
+
+Open a new terminal window and run:
 
 ```bash
 curl http://localhost:5000/health
-# {"service": "copilot-bdd-agent", "status": "ok"}
 ```
+
+Expected response:
+```json
+{"service": "copilot-bdd-agent", "status": "ok"}
+```
+
+If you see `Connection refused` → go back to A6 and restart the agent.
 
 ---
 
-## Step 3 – Set Up the VSCode Extension
+## Part B — Setting Up the VSCode Extension
 
-### Install Node dependencies
+### B1 — Install Node packages
+
+Open a new terminal. From the root of `copilot-agent-bdd/`:
 
 ```bash
 cd extension
 npm install
 ```
 
-### Compile TypeScript
+### B2 — Compile the TypeScript code
 
 ```bash
 npm run compile
 ```
 
-### Run in development mode
+You should see no errors. If you see errors, check that Node.js 18+ is installed.
 
-1. Open the `extension/` folder in VSCode
-2. Press **F5** → select **VS Code Extension Development**
-3. A new Extension Development Host window opens
-4. Ensure GitHub Copilot is active in this window
+### B3 — Option A: Run in development mode (easiest for first-time use)
 
-### Package and install (optional)
+1. Open the `extension/` folder in VSCode:
+   ```bash
+   code .
+   ```
+2. Press **F5**
+3. VSCode opens a second window called **Extension Development Host**
+4. Use the Copilot Chat in that second window
+
+This mode means the extension only works while you have that second window open.
+For permanent installation, use Option B.
+
+### B3 — Option B: Install permanently
 
 ```bash
 npm install -g @vscode/vsce
@@ -96,75 +213,62 @@ vsce package --no-dependencies
 code --install-extension copilot-bdd-agent-0.1.0.vsix
 ```
 
----
-
-## Step 4 – Configure
-
-Open VSCode Settings (`Ctrl+,` / `Cmd+,`) and search for `copilotBddAgent`.
-
-| Setting | Default | Description |
-|---|---|---|
-| `copilotBddAgent.agentUrl` | `http://localhost:5000` | URL of the local agent service |
-| `copilotBddAgent.repoRoot` | *(workspace root)* | Path to Java repo containing feature files |
-
-### Point to your own repo
-
-Set `copilotBddAgent.repoRoot` to the root of your Java microservices project.
-
-The agent will look for feature files at:
-```
-<repoRoot>/src/test/resources/features/**/*.feature
-```
-
-And step definitions at:
-```
-<repoRoot>/src/test/java/**/*Steps.java
-```
-
-These paths are configurable in `config.yaml`.
+Then reload VSCode: press `Ctrl+Shift+P` → type `Developer: Reload Window` → Enter.
 
 ---
 
-## Step 5 – Verify Everything Works
+## Part C — Configure VSCode Settings
 
-1. Open Copilot Chat (`Ctrl+Alt+I` / `Cmd+Alt+I`)
-2. Type: `@bdd /generate-bdd test that exact SSN match returns a high confidence result`
-3. You should see the agent respond with extracted context and Copilot generate Gherkin scenarios
+Open VSCode Settings:
+- Press `Ctrl+,` (Windows/Linux) or `Cmd+,` (Mac)
+- Search for `copilotBddAgent`
 
-If you see a warning "BDD Agent is not running", check that `python orchestrator.py` is running.
+You will see two settings:
+
+| Setting | What to put here |
+|---|---|
+| `copilotBddAgent.agentUrl` | Leave as `http://localhost:5000` unless you changed the port |
+| `copilotBddAgent.repoRoot` | Paste the absolute path to your Java repo root (same as `primary` in config.yaml) |
 
 ---
 
-## Troubleshooting
+## Part D — Verify the Full Setup
 
-### Agent won't start
+### D1 — Make sure the agent is running
 
-```bash
-# Check if port 5000 is in use
-lsof -i :5000          # macOS/Linux
-netstat -ano | findstr 5000  # Windows
+The terminal from Step A6 should still show the Flask server running.
+If not, restart it.
 
-# Use a different port
-# Edit config.yaml: agent.port: 5001
-# Edit VSCode setting: copilotBddAgent.agentUrl: http://localhost:5001
+### D2 — Open Copilot Chat
+
+In VSCode, press `Ctrl+Alt+I` (Windows/Linux) or `Cmd+Option+I` (Mac).
+
+### D3 — Type a test command
+
+```
+@bdd /generate-bdd test that an exact SSN match returns a high confidence result
 ```
 
-### `javalang` installation fails
+**What you should see:**
+- A "Contacting local BDD agent…" message
+- Detected entities (like `ssn`)
+- Names of similar scenarios from your feature files (if configured)
+- Copilot generating Gherkin scenarios
 
-```bash
-# Install from source
-pip install javalang --no-binary javalang
+**What a problem looks like:**
+- "Could not reach the local agent service" → agent is not running (go to A6)
+- "@bdd not recognised" → extension not installed (go to B3)
+- "similar_scenarios is empty" → config.yaml paths are wrong (go to A5)
 
-# Or skip it – the parser falls back to regex automatically
-```
+---
 
-### Extension not showing `@bdd` in chat
+## Troubleshooting Quick Reference
 
-- Ensure the extension is active (check Extensions panel)
-- Reload VSCode window (`Ctrl+Shift+P` → "Developer: Reload Window")
-- Check the Output panel → "Copilot BDD Agent" for errors
-
-### Copilot not responding
-
-- Verify your Copilot subscription is active at github.com/settings/copilot
-- Ensure you are signed in to GitHub in VSCode (`Ctrl+Shift+P` → "GitHub: Sign In")
+| Problem | Fix |
+|---|---|
+| `python3: command not found` | Install Python from python.org |
+| `No module named flask` | Run `pip install -r requirements.txt` inside the `agent/` folder with `.venv` active |
+| `Port 5000 already in use` | Change `agent.port` in config.yaml to `5001`, and update the VSCode setting to match |
+| `@bdd not showing in chat` | Reload VSCode window (`Ctrl+Shift+P` → Reload Window) |
+| `similar_scenarios always empty` | Check `primary` path in config.yaml is correct and absolute |
+| Copilot not responding | Sign out and back in to GitHub in VSCode |

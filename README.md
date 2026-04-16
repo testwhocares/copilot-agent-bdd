@@ -1,144 +1,135 @@
-# Copilot BDD Agent POC
+# Copilot BDD Agent
 
-A local GitHub Copilot extension + Python agent system that supercharges BDD testing for Java Vert.x identity-matching microservices.
-
-## Overview
-
-This POC demonstrates two powerful capabilities delivered through GitHub Copilot Chat commands:
-
-| Command | What it does |
-|---|---|
-| `/generate-bdd` | Reads your existing `.feature` files, understands your style, and generates new Gherkin scenarios from a plain-text description |
-| `/impact-bdd` | Analyses your current git diff, maps changed Java methods to BDD scenarios, and uses Copilot to determine which tests are impacted |
-
-No external LLM APIs. No vector databases. Everything runs locally.
+A tool that connects GitHub Copilot to your company's Java test files,
+so you can generate and analyse BDD test cases just by typing plain English in Copilot Chat.
 
 ---
 
-## Features
+## What does it do?
 
-- **Style-aware generation** – reads up to 5 similar existing scenarios as style references before generating new ones
-- **Entity & rule extraction** – automatically detects entities (name, DOB, SSN) and matching rules (fuzzy, exact, threshold) from plain text
-- **Algorithm-aware impact analysis** – understands Jaro-Winkler, Levenshtein, and HardMatch algorithms and maps them to scenarios
-- **Scenario → Method mapping** – links Cucumber step definitions to Java methods via annotation pattern matching
-- **Copilot does the reasoning** – the backend prepares structured context; Copilot performs all intelligent analysis
-- **Save to file** – generated `.feature` content can be saved directly from the chat UI
+### Command 1 — Generate BDD Test Cases
+
+You type a plain English description of what you want to test:
+
+```
+@bdd /generate-bdd User with slight name variation should still match when SSN is exact
+```
+
+The tool reads your existing `.feature` files, understands your team's style,
+and asks Copilot to generate new Gherkin scenarios that fit seamlessly.
+
+### Command 2 — Find Impacted Tests After a Code Change
+
+You change some Java code, then type:
+
+```
+@bdd /impact-bdd
+```
+
+The tool reads your git diff, maps the changed methods to your BDD scenarios,
+and asks Copilot to tell you exactly which tests are affected — with reasoning and confidence levels.
+
+---
+
+## How does it work? (Simple version)
+
+```
+You type a command in Copilot Chat
+        ↓
+VSCode Extension wakes up
+        ↓
+Extension calls a small Python program running on your laptop (the "agent")
+        ↓
+Agent reads your real .feature files and Java source code
+Agent prepares a detailed brief
+        ↓
+Extension sends that brief to GitHub Copilot
+        ↓
+Copilot does the thinking and writes the answer
+        ↓
+Answer appears in your Copilot Chat window
+```
+
+No data leaves your machine except to GitHub Copilot (which you already use).
+No external AI APIs. No cloud services.
+
+---
+
+## What's in this project?
+
+```
+copilot-agent-bdd/
+│
+├── agent/                 ← The Python program that reads your files
+│   ├── orchestrator.py    ← Main entry point (start this first)
+│   ├── repo_loader.py     ← Reads feature files and Java source
+│   ├── code_parser.py     ← Understands Java class/method structure
+│   ├── bdd_parser.py      ← Reads and understands .feature files
+│   ├── diff_analyzer.py   ← Reads git diffs
+│   ├── mapper.py          ← Links code changes to test scenarios
+│   ├── context_builder.py ← Builds the brief for Copilot
+│   └── requirements.txt   ← Python packages needed
+│
+├── extension/             ← The VSCode extension (the chat commands)
+│   └── src/
+│       ├── extension.ts           ← Registers @bdd in Copilot
+│       ├── commands/generateBdd.ts ← Handles /generate-bdd
+│       ├── commands/impactBdd.ts   ← Handles /impact-bdd
+│       └── utils/agentClient.ts    ← Talks to the agent
+│
+├── sample_data/           ← Demo files (not needed once you configure your real repo)
+│   ├── sample.feature
+│   └── sample_java/
+│
+├── config.yaml            ← THE FILE YOU EDIT to point at your repo
+├── steps_to_adapt.md      ← START HERE if you are adapting to your codebase
+└── docs/
+    ├── SETUP.md           ← Full installation guide
+    ├── DEMO.md            ← How to run a demo
+    ├── ARCHITECTURE.md    ← How the system is built (technical)
+    ├── HOW_IT_WORKS.md    ← How each command works internally
+    └── LIMITATIONS.md     ← Known gaps and constraints
+```
 
 ---
 
 ## Quick Start
 
-### 1. Start the agent service
-
+**Step 1** — Start the agent (leave this terminal open):
 ```bash
 cd agent
 pip install -r requirements.txt
 python orchestrator.py
 ```
 
-The agent starts on `http://localhost:5000`.
-
-### 2. Install the VSCode extension
-
+**Step 2** — Install and load the VSCode extension:
 ```bash
 cd extension
-npm install
-npm run compile
+npm install && npm run compile
 ```
+Press **F5** in VSCode to launch a development window with the extension active.
 
-Press **F5** in VSCode to launch the Extension Development Host, or package it:
-
-```bash
-npm install -g @vscode/vsce
-vsce package
-code --install-extension copilot-bdd-agent-0.1.0.vsix
+**Step 3** — Try a command in Copilot Chat:
 ```
-
-### 3. Configure repo path (optional)
-
-In VSCode settings (`Ctrl+,`), search for `copilotBddAgent.repoRoot` and set it to your Java repo path.
-
-The default uses the `sample_data/` directory in this project.
-
----
-
-## Commands
-
-### `/generate-bdd <description>`
-
-Type a plain-English description of what you want to test.
-
-```
-@bdd /generate-bdd User with slight name variation should still match when SSN is exact
-```
-
-The agent will:
-1. Extract entities (name, SSN) and rules (fuzzy match, exact match)
-2. Find the 5 most similar existing scenarios
-3. Build a prompt for Copilot with all context
-4. Stream generated Gherkin scenarios directly in chat
-
----
-
-### `/impact-bdd`
-
-Run with no arguments. The agent reads the current git diff automatically.
-
-```
-@bdd /impact-bdd
-```
-
-Or paste a diff directly:
-
-```
-@bdd /impact-bdd
-diff --git a/src/main/java/service/JaroWinklerMatcher.java ...
-```
-
-Copilot will return a structured JSON response identifying:
-- Impacted scenarios with confidence level and reasoning
-- Non-impacted scenarios with explanation
-
----
-
-## Project Structure
-
-```
-copilot-agent-poc/
-├── extension/              VSCode extension (TypeScript)
-│   └── src/
-│       ├── extension.ts    Entry point + participant registration
-│       ├── commands/       Command handlers
-│       └── utils/          Agent HTTP client
-├── agent/                  Local Python service
-│   ├── orchestrator.py     Flask API entry point
-│   ├── repo_loader.py      File system access
-│   ├── code_parser.py      Java AST parsing
-│   ├── bdd_parser.py       Feature file + step-def parsing
-│   ├── diff_analyzer.py    Git diff parsing
-│   ├── mapper.py           Code → scenario impact mapping
-│   └── context_builder.py  Prompt construction
-├── sample_data/            Demo Java + feature files
-├── docs/                   Architecture, setup, demo guides
-└── config.yaml             Configuration
+@bdd /generate-bdd exact SSN match with name variation should return MATCH
 ```
 
 ---
 
-## Documentation
+## First time? Read this first
 
-- [Setup Guide](docs/SETUP.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [How It Works](docs/HOW_IT_WORKS.md)
-- [Demo Script](docs/DEMO.md)
-- [Limitations](docs/LIMITATIONS.md)
+If you are adapting this to your company's codebase and are not sure where to start:
+
+→ **Read [steps_to_adapt.md](steps_to_adapt.md) first.** It explains everything step by step, assuming no prior knowledge of agents, extensions, or Python.
 
 ---
 
 ## Requirements
 
-- Python 3.11+
-- Node.js 18+
-- VSCode 1.85+
-- GitHub Copilot subscription (active)
-- Git (for diff analysis)
+| What | Minimum version |
+|---|---|
+| Python | 3.11 |
+| Node.js | 18 |
+| VSCode | 1.85 |
+| GitHub Copilot | Active subscription |
+| Git | Any recent version |

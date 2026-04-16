@@ -1,159 +1,282 @@
 # Architecture
 
-## System Overview
-
-The system consists of two loosely coupled components that work together through a simple HTTP API:
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  VSCode / GitHub Copilot Chat                                   │
-│                                                                 │
-│  User types:  @bdd /generate-bdd <description>                 │
-│               @bdd /impact-bdd                                  │
-│                        │                                        │
-│  ┌──────────────────────▼──────────────────────────────────┐   │
-│  │          Copilot Extension (TypeScript)                  │   │
-│  │                                                          │   │
-│  │  extension.ts          ← registers @bdd participant      │   │
-│  │  commands/generateBdd.ts  ← /generate-bdd handler       │   │
-│  │  commands/impactBdd.ts    ← /impact-bdd handler         │   │
-│  │  utils/agentClient.ts     ← HTTP calls to agent         │   │
-│  └──────────────────────┬──────────────────────────────────┘   │
-│                          │  HTTP POST                           │
-└──────────────────────────┼─────────────────────────────────────┘
-                           │ localhost:5000
-┌──────────────────────────▼─────────────────────────────────────┐
-│  Local Agent Service (Python / Flask)                           │
-│                                                                 │
-│  orchestrator.py    ← Flask routes: /generate-bdd /impact-bdd  │
-│       │                                                         │
-│       ├── repo_loader.py     ← Read .feature + .java files     │
-│       ├── code_parser.py     ← Parse Java AST / regex          │
-│       ├── bdd_parser.py      ← Parse Gherkin + step defs       │
-│       ├── diff_analyzer.py   ← Parse git diff                  │
-│       ├── mapper.py          ← Link code changes → scenarios   │
-│       └── context_builder.py ← Build structured prompt         │
-└──────────────────────────┬─────────────────────────────────────┘
-                           │  Structured JSON + Prompt
-┌──────────────────────────▼─────────────────────────────────────┐
-│  Extension receives context                                     │
-│       │                                                         │
-│       └── vscode.lm.selectChatModels({ vendor: "copilot" })    │
-│           model.sendRequest(prompt)                             │
-│                │                                                │
-│  ┌─────────────▼────────────────┐                              │
-│  │  GitHub Copilot (GPT-4o)     │  ← All reasoning here       │
-│  │  Generates Gherkin / JSON    │                              │
-│  └──────────────────────────────┘                              │
-└─────────────────────────────────────────────────────────────────┘
-```
+> This document explains how the system is built.
+> You do not need to understand this to use the tool.
+> Read it if you want to know what each piece does and why.
 
 ---
 
-## Component Responsibilities
+## The Big Picture
 
-### Extension (VSCode – TypeScript)
+There are three pieces that work together:
 
-| File | Responsibility |
+```
+┌─────────────────────────────────────┐
+│  YOU                                │
+│  Type a command in Copilot Chat     │
+│  @bdd /generate-bdd ...             │
+└──────────────────┬──────────────────┘
+                   │
+                   ▼
+┌─────────────────────────────────────┐
+│  VSCODE EXTENSION  (TypeScript)     │
+│                                     │
+│  Receives your command              │
+│  Calls the local agent              │
+│  Gets back a prepared brief         │
+│  Sends that brief to Copilot        │
+│  Shows you the result               │
+└──────────┬──────────────────────────┘
+           │  HTTP call to localhost:5000
+           ▼
+┌─────────────────────────────────────┐
+│  LOCAL AGENT  (Python / Flask)      │
+│                                     │
+│  Reads your .feature files          │
+│  Reads your Java source files       │
+│  Reads the git diff                 │
+│  Finds similar scenarios            │
+│  Maps code changes to scenarios     │
+│  Builds a structured brief          │
+└──────────┬──────────────────────────┘
+           │
+           ▼
+┌─────────────────────────────────────┐
+│  GITHUB COPILOT  (GPT-4o)           │
+│                                     │
+│  Receives the structured brief      │
+│  Does all the reasoning             │
+│  Writes Gherkin / impact JSON       │
+└─────────────────────────────────────┘
+```
+
+**Key point:** The agent never calls an AI itself. It only reads files and prepares information. All intelligence comes from Copilot.
+
+---
+
+## The Agent — File by File
+
+### orchestrator.py
+The front door of the agent. It is a web server (Flask) that listens for requests from the extension.
+
+It has three endpoints:
+- `GET /health` — is the agent running?
+- `POST /generate-bdd` — handle the generate command
+- `POST /impact-bdd` — handle the impact command
+
+When a request arrives, orchestrator calls the other modules in the right order and assembles the final response.
+
+---
+
+### repo_loader.py
+Knows how to find and read files in your repository.
+
+You tell it where your repo is (via config.yaml). It then knows where to look for:
+- `.feature` files (your BDD scenarios)
+- Java step definition files (the code that runs each Gherkin step)
+- Java source files (your service and algorithm code)
+
+It also supports cloning a remote git repo if the repo is not on your local machine.
+
+---
+
+### bdd_parser.py
+Reads `.feature` files and understands their structure.
+
+When it reads this:
+```gherkin
+@smoke
+Scenario: Exact match on SSN returns high confidence
+  Given a candidate record with SSN "123-45-6789"
+  When I submit for matching
+  Then the result should be "MATCH"
+```
+
+It creates structured objects:
+- Feature name
+- Scenario names and tags
+- Each step's keyword (Given/When/Then) and text
+
+It also reads Java step definition files and finds annotations like:
+```java
+@When("I submit for matching")
+public void submitForMatching() { ... }
+```
+
+This lets it build a map from `step text → Java method name`.
+
+---
+
+### code_parser.py
+Reads Java source files and extracts:
+- Class names
+- Method names
+- Which matching algorithm each class/method uses
+
+It detects algorithms by looking for class names and method calls in the code:
+
+| If it finds... | It knows it is... |
 |---|---|
-| `extension.ts` | Register `@bdd` chat participant, handle activation, save-feature command |
-| `commands/generateBdd.ts` | Parse user message, call agent, inject into Copilot, stream output |
-| `commands/impactBdd.ts` | Get diff, call agent, inject into Copilot, parse and render JSON response |
-| `utils/agentClient.ts` | Typed HTTP client for agent endpoints |
+| `JaroWinkler`, `jaroWinkler` | Jaro-Winkler fuzzy matching |
+| `Levenshtein`, `EditDistance` | Levenshtein distance matching |
+| `HardMatch`, `exactMatch`, `ssnMatch` | Exact / hard matching |
+| `computeScore`, `threshold` | Composite scoring logic |
 
-The extension does **not** perform analysis. It is a thin bridge between the user, the agent, and Copilot.
+It uses the `javalang` library for proper parsing. If that fails (e.g. on newer Java syntax), it falls back to regex.
 
 ---
 
-### Agent Service (Python – Flask)
+### diff_analyzer.py
+Reads the output of `git diff` and figures out which Java files and methods changed.
 
-| Module | Responsibility |
+Git diffs look like this:
+```
+diff --git a/src/main/java/JaroWinklerMatcher.java b/...
+@@ -45,7 +45,7 @@ public double similarity(String s1, String s2) {
+-        private static final double DEFAULT_THRESHOLD = 0.85;
++        private static final double DEFAULT_THRESHOLD = 0.80;
+```
+
+The parser extracts:
+- File: `JaroWinklerMatcher.java`
+- Change type: `modified`
+- Method context: `similarity`
+
+---
+
+### mapper.py
+Links the changed code (from diff_analyzer) to BDD scenarios (from bdd_parser).
+
+It uses two approaches:
+
+**Approach 1 — Direct method link:**
+If a changed method is directly called by a step definition, those scenarios are flagged as impacted.
+
+**Approach 2 — Algorithm keyword match:**
+Looks at the text of each scenario's steps and checks for words that indicate which algorithm they test:
+
+| If a step mentions... | It is linked to... |
 |---|---|
-| `orchestrator.py` | Flask routes, request routing, response assembly |
-| `repo_loader.py` | Resolve config-driven paths, read feature/Java/step-def files, support shallow clone |
-| `code_parser.py` | Parse Java source with `javalang` AST (regex fallback), extract classes/methods/algorithms |
-| `bdd_parser.py` | Parse `.feature` files into Feature/Scenario/Step objects; parse step annotations from Java |
-| `diff_analyzer.py` | Parse unified git diff; extract changed files and methods |
-| `mapper.py` | Link changed code → algorithms → BDD scenarios using keyword heuristics |
-| `context_builder.py` | Extract entities/rules from text, find similar scenarios, build Copilot prompts |
+| "name", "fuzzy", "variation", "typo" | Jaro-Winkler |
+| "address", "edit distance", "spelling" | Levenshtein |
+| "SSN", "DOB", "exact", "date of birth" | Hard match |
+| "score", "threshold", "confidence" | Scoring logic |
 
 ---
 
-## Data Flow
+### context_builder.py
+The final step before calling Copilot.
 
-### /generate-bdd
+For `/generate-bdd`:
+1. Scans the description for entity types (name, SSN, DOB, etc.) and matching rules
+2. Picks the 5 most similar existing scenarios (using word overlap scoring)
+3. Assembles a prompt that tells Copilot: "Here is what the user wants, here are the relevant entities and rules, here are 5 examples of our team's style — now generate scenarios"
 
-```
-User input (plain text)
-    │
-    ▼
-context_builder.extract_entities()     ← regex patterns for name/DOB/SSN etc.
-context_builder.extract_rules()        ← fuzzy/exact/threshold patterns
-    │
-    ▼
-repo_loader.get_feature_files()
-bdd_parser.parse_all_features()
-    │
-    ▼
-context_builder.find_similar_scenarios()   ← keyword overlap (Jaccard similarity)
-    │
-    ▼
-context_builder.build_generate_bdd_context()
-    │  returns: { entities, rules, similar_scenarios, prompt }
-    ▼
-Extension → Copilot API
-    │
-    ▼
-Copilot streams Gherkin scenarios
-```
-
-### /impact-bdd
-
-```
-Git diff (auto or provided)
-    │
-    ▼
-diff_analyzer.parse_diff()             ← changed files + methods
-    │
-    ▼
-repo_loader.get_java_source_files()
-code_parser.parse_java_files()         ← class/method/algorithm detection
-    │
-    ▼
-repo_loader.get_feature_files()
-bdd_parser.parse_all_features()
-bdd_parser.parse_all_step_definitions()
-bdd_parser.link_scenarios_to_methods() ← annotation pattern matching
-    │
-    ▼
-mapper.map_impact()                    ← keyword heuristics: changed algo → scenario
-    │
-    ▼
-context_builder.build_impact_bdd_context()
-    │  returns: { changed_files, scenario_mapping, algorithm_descriptions, prompt }
-    ▼
-Extension → Copilot API
-    │
-    ▼
-Copilot returns structured JSON:
-{
-  "impacted": [...],
-  "not_impacted": [...]
-}
-```
+For `/impact-bdd`:
+1. Takes the impact mapping from mapper.py
+2. Adds human-readable descriptions of each matching algorithm
+3. Marks each scenario as `[CANDIDATE]` (likely impacted) or `[UNLIKELY]`
+4. Assembles a prompt that tells Copilot: "Here are the changes, here is what each algorithm does, here are the scenarios — now determine which are impacted and explain why"
 
 ---
 
-## Key Design Decisions
+## The Extension — File by File
 
-### No vector database
-Scenario similarity is computed using Jaccard token overlap — a fast, interpretable, zero-dependency approach. Good enough for a POC with hundreds of scenarios.
+### extension.ts
+The entry point. When VSCode loads the extension, this file:
+- Registers the `@bdd` chat participant (so `@bdd` appears in Copilot Chat)
+- Registers the `/generate-bdd` and `/impact-bdd` commands
+- Registers a "Save as .feature file" button command
+- Checks that the agent is running and shows a warning if not
 
-### Copilot as the only LLM
-The backend builds structured context and prompts. All reasoning (which scenarios are impacted, how to write Gherkin) is delegated to Copilot via the VSCode Language Model API.
+### commands/generateBdd.ts
+Handles everything that happens when you type `/generate-bdd`.
+1. Takes your description text
+2. Calls the agent's `/generate-bdd` endpoint
+3. Shows you the extracted entities/rules and similar scenarios
+4. Sends the prompt to Copilot via the VSCode Language Model API
+5. Streams Copilot's response to the chat window
 
-### javalang with regex fallback
-Java parsing uses the `javalang` AST library for accuracy. If it fails (e.g. Java 17+ features), the regex parser extracts methods reliably enough for the POC.
+### commands/impactBdd.ts
+Handles everything when you type `/impact-bdd`.
+1. Calls the agent's `/impact-bdd` endpoint (which reads the git diff)
+2. Shows the list of changed files
+3. Sends the prompt to Copilot
+4. Parses the JSON response from Copilot
+5. Renders it as a formatted list with confidence icons (🔴 high, 🟡 medium, 🟢 low)
 
-### Config-driven repo paths
-`config.yaml` controls where features, step definitions, and source files are looked up. No code changes needed to point at a different repository.
+### utils/agentClient.ts
+A simple HTTP client that handles communication between the extension and the agent.
+Reads the `copilotBddAgent.agentUrl` setting so you can change the port without editing code.
+
+---
+
+## How Data Flows Through the System
+
+### For /generate-bdd
+
+```
+User types: "User with name variation should match"
+                    │
+                    ▼
+extension calls: POST /generate-bdd {"description": "..."}
+                    │
+                    ▼
+repo_loader   reads all .feature files from your repo
+bdd_parser    parses them into scenario objects
+                    │
+                    ▼
+context_builder scans description → finds: entities=[name], rules=[fuzzy_name]
+context_builder scores each scenario by word overlap → picks top 5
+context_builder builds prompt with: description + entities + style examples
+                    │
+                    ▼
+agent returns: { prompt, similar_scenarios, entities, rules }
+                    │
+                    ▼
+extension calls Copilot: model.sendRequest(prompt)
+                    │
+                    ▼
+Copilot streams Gherkin scenarios → shown in chat
+```
+
+### For /impact-bdd
+
+```
+User types: /impact-bdd
+                    │
+                    ▼
+extension calls: POST /impact-bdd {}
+                    │
+                    ▼
+diff_analyzer reads: git diff HEAD  → finds changed files and methods
+repo_loader   reads all Java source files
+code_parser   parses them → finds which algorithms each class uses
+                    │
+                    ▼
+repo_loader   reads all .feature files
+bdd_parser    parses scenarios and step definitions
+bdd_parser    links steps to Java methods via @Given/@When/@Then annotations
+                    │
+                    ▼
+mapper        cross-references: changed methods ↔ algorithm keywords in steps
+mapper        flags candidate impacted scenarios
+                    │
+                    ▼
+context_builder builds prompt with:
+  - changed files list
+  - algorithm descriptions
+  - scenario → step → method chain (annotated as CANDIDATE or UNLIKELY)
+                    │
+                    ▼
+agent returns: { prompt, changed_files, scenario_mapping }
+                    │
+                    ▼
+extension calls Copilot: model.sendRequest(prompt)
+                    │
+                    ▼
+Copilot returns JSON: { impacted: [...], not_impacted: [...] }
+                    │
+                    ▼
+extension parses and renders with confidence icons in chat
+```

@@ -1,37 +1,54 @@
 # Demo Script
 
-This is a step-by-step demo walkthrough for showing the POC to stakeholders.
-
-**Estimated duration:** 10–15 minutes
-
----
-
-## Prerequisites
-
-- Agent running: `cd agent && python orchestrator.py`
-- VSCode extension active (F5 or installed)
-- Copilot signed in and active
-- Workspace opened to the `copilot-agent-bdd/` repo
+> A step-by-step walkthrough for demonstrating this tool to your team or stakeholders.
+> Estimated time: 10–15 minutes.
+> Assumes the agent is already running and the extension is installed.
 
 ---
 
-## Demo Part 1 – Generate BDD Scenarios
+## Before the Demo — Checklist
 
-### 1.1 Open Copilot Chat
+Run through this list before you start presenting:
 
-Press `Ctrl+Alt+I` (Windows/Linux) or `Cmd+Option+I` (macOS).
+- [ ] Agent is running (`python orchestrator.py` terminal is open and shows no errors)
+- [ ] VSCode extension is installed and active
+- [ ] `config.yaml` points to a repo with real `.feature` files (or `./sample_data` for a standalone demo)
+- [ ] GitHub Copilot is active in VSCode (you can open Copilot Chat)
+- [ ] You have an uncommitted code change ready for the impact demo (see Part 2 below)
 
 ---
 
-### 1.2 Run the first generation command
+## Part 1 — Generate BDD Scenarios
 
-Type in the chat box:
+### What to say
+
+> "Our QA team writes these Gherkin scenarios manually today. Let me show you how this tool generates them from plain English — and how it automatically follows our team's style."
+
+---
+
+### Step 1.1 — Open Copilot Chat
+
+Press `Ctrl+Alt+I` (Windows/Linux) or `Cmd+Option+I` (Mac).
+
+The Copilot Chat panel opens on the right.
+
+---
+
+### Step 1.2 — Type the first command
+
+In the chat input, type exactly:
 
 ```
 @bdd /generate-bdd User with slight name variation should still match when SSN is an exact match
 ```
 
-**Expected agent output (within 2 seconds):**
+Press Enter.
+
+---
+
+### What will happen (walk through this with the audience)
+
+**Within 1–2 seconds, the agent responds:**
 
 ```
 Extracted Context
@@ -44,7 +61,11 @@ Similar existing scenarios:
 "Fuzzy name variations are handled correctly"
 ```
 
-**Expected Copilot output (streaming):**
+**Say:** *"Notice the agent already read our actual feature files and found the most relevant existing scenarios. Those will be used as style reference for Copilot."*
+
+---
+
+**Within a few more seconds, Copilot streams the output:**
 
 ```gherkin
 @jaro-winkler @ssn-exact @regression
@@ -57,10 +78,9 @@ Scenario: User with slight name variation matches when SSN is exact
   When I submit the record for matching against the identity store
   Then the match result should be "MATCH"
   And the Jaro-Winkler score for the name field should be above 0.85
-  And the confidence score should be above 0.75
 
 @jaro-winkler @ssn-exact @edge-case
-Scenario Outline: Name variations with exact SSN produce correct match results
+Scenario Outline: Name variations with exact SSN produce correct results
   Given a candidate record with name "<name>", dob "1985-03-15", ssn "123-45-6789"
   When I submit the record for matching
   Then the match result should be "<expected_result>"
@@ -74,50 +94,58 @@ Scenario Outline: Name variations with exact SSN produce correct match results
     | Jane Johnson | NO_MATCH        |
 ```
 
-**Talking points:**
-- "Notice it follows our exact tag format: `@jaro-winkler @ssn-exact`"
-- "It generated a Scenario Outline automatically for the data-driven case"
-- "Edge cases included without being asked"
+**Say:** *"Look at the tags — it used `@jaro-winkler`, `@ssn-exact`, `@regression` — the same tag format as our existing scenarios. It generated a Scenario Outline for the data-driven cases automatically. And it included a negative case (`NO_MATCH`) without being asked."*
 
 ---
 
-### 1.3 Try a negative / edge case description
+### Step 1.3 — Try a second description (edge case focused)
 
 ```
-@bdd /generate-bdd SSN is null so matching should fall back to name and DOB only
+@bdd /generate-bdd SSN is missing so matching falls back to name and DOB only, result should show reduced confidence
 ```
 
-**Expected:** Copilot generates scenarios covering null-SSN fallback logic with appropriate confidence degradation.
+**Say:** *"Now let's try a more specific edge case — what happens when SSN is null."*
+
+**Expected:** Copilot generates scenarios that cover null-SSN fallback, check that confidence score is lower, and possibly a negative test where only name + DOB are insufficient to match.
 
 ---
 
-### 1.4 Save the output
+### Step 1.4 — Save the output
 
-Click the **"Save as .feature file"** button that appears after generation.
+Click the **"Save as .feature file"** button that appears after the scenarios are generated.
+
+**Say:** *"We can save this directly as a `.feature` file, add it to our repo, and it is immediately runnable."*
 
 ---
 
-## Demo Part 2 – Impact Analysis
+## Part 2 — Impact Analysis After a Code Change
 
-### 2.1 Make a code change
+### What to say
 
-Open `sample_data/sample_java/JaroWinklerMatcher.java`.
+> "Now let me show the second capability. Whenever a developer changes matching logic, this tool automatically tells the QA team exactly which BDD scenarios are affected."
 
-Change the threshold constant:
+---
 
+### Step 2.1 — Make a code change
+
+Open this file in VSCode:
+
+```
+sample_data/sample_java/JaroWinklerMatcher.java
+```
+
+Find line 13:
 ```java
-// Before
 private static final double DEFAULT_THRESHOLD = 0.85;
-
-// After
-private static final double DEFAULT_THRESHOLD = 0.80;
 ```
 
-Save the file.
+Change `0.85` to `0.80`. Save the file.
+
+**Say:** *"I just changed the Jaro-Winkler threshold — the minimum similarity score required for a name to be considered a match. This is the kind of change that could silently break tests if we don't know which ones to re-run."*
 
 ---
 
-### 2.2 Run impact analysis
+### Step 2.2 — Run the impact command
 
 In Copilot Chat:
 
@@ -125,15 +153,19 @@ In Copilot Chat:
 @bdd /impact-bdd
 ```
 
-**Expected agent output:**
+---
+
+### What will happen (walk through this with the audience)
+
+**Agent response (within 2 seconds):**
 
 ```
 Changed Files
 - sample_data/sample_java/JaroWinklerMatcher.java [modified]
-  (methods: JaroWinklerMatcher)
+  (methods: JaroWinklerMatcher, similarity)
 ```
 
-**Expected Copilot JSON response (rendered):**
+**Copilot analysis (within a few seconds):**
 
 ```
 Impact Summary
@@ -142,66 +174,78 @@ Impact Summary
 
 ⚠️ Impacted Scenarios
 
-🔴 Name with slight transposition still matches (Identity Matching Service)
-> Directly tests Jaro-Winkler threshold behaviour; threshold change from 0.85 → 0.80
-> will affect which name variations are accepted as matches.
+🔴 Name with slight transposition still matches  (Identity Matching Service)
+> Directly tests Jaro-Winkler threshold behaviour.
+> Lowering threshold from 0.85 → 0.80 may change which name variations 
+> are accepted as matches.
 > Confidence: high
 
-🔴 Fuzzy name variations are handled correctly (Identity Matching Service)
-> Scenario Outline tests multiple name variations against Jaro-Winkler threshold.
-> Changing threshold may flip "MATCH" / "NO_MATCH" outcomes in Examples table.
+🔴 Fuzzy name variations are handled correctly  (Identity Matching Service)
+> Scenario Outline tests multiple name variations against the threshold.
+> Changing the threshold may flip MATCH / NO_MATCH outcomes in the Examples table.
 > Confidence: high
 
-🟡 Name with extra characters does not match below threshold (Identity Matching Service)
-> References Jaro-Winkler threshold in step assertion. Threshold change may affect result.
-> Confidence: medium
-
-🟡 Composite score exactly at threshold returns POSSIBLE_MATCH (Identity Matching Service)
-> Composite score is partially driven by name score; Jaro-Winkler threshold change
-> may shift name contribution.
+🟡 Name with extra characters does not match below threshold  (Identity Matching Service)
+> References Jaro-Winkler threshold assertion. May be affected.
 > Confidence: medium
 
 ✅ Not Impacted Scenarios (5)
-- Exact match on SSN and DOB: Uses SSN/DOB hard match, not Jaro-Winkler
-- Mismatched SSN prevents match: SSN hard gate, unaffected
+- Exact match on SSN and DOB: uses SSN/DOB hard matching, not Jaro-Winkler
+- Mismatched SSN prevents match: SSN gate, not affected
+- Address with minor spelling error: Levenshtein algorithm, not Jaro-Winkler
 ...
 ```
 
-**Talking points:**
-- "The system correctly identified that SSN/DOB scenarios are NOT impacted – only name-fuzzy scenarios are"
-- "Confidence levels tell the team which tests to run first"
-- "This gives testers a prioritised list within seconds of a code change"
+**Say:** *"The tool correctly identified that SSN and address scenarios are NOT impacted — because they use completely different algorithms. Only the name-fuzzy-matching scenarios are affected. This is exactly the information a QA lead needs to create a targeted regression test plan within seconds of the code change."*
 
 ---
 
-### 2.3 Try a refactoring-only change
+### Step 2.3 — Try a refactoring-only change
 
-Change a comment in `JaroWinklerMatcher.java`. Run `/impact-bdd` again.
+Undo the threshold change. Instead, just add or change a comment in the file. Save. Run `/impact-bdd` again.
 
-**Expected:** Copilot returns all scenarios as `not_impacted` with reason "pure comment change – no behaviour modified".
+**Expected:** Copilot returns all scenarios as `not_impacted` with a note like "comment-only change, no behaviour modified."
 
----
-
-## Demo Part 3 – Configuration
-
-### 3.1 Point to a real repo
-
-In VSCode settings, change `copilotBddAgent.repoRoot` to point at a real Java microservices repo.
-
-Run `/impact-bdd` against an actual git diff from that repo.
+**Say:** *"Copilot is smart enough to know that changing a comment does not affect test behaviour."*
 
 ---
 
-## Frequently Asked Demo Questions
+## Part 3 — Show the Configuration (Optional, 2 minutes)
 
-**Q: What if the repo is remote?**
-A: `repo_loader.py` supports `RepoLoader.clone_repo(url, target_dir)` for shallow cloning.
+Open `config.yaml` and show this section:
 
-**Q: What if the project uses IntelliJ instead of VSCode?**
-A: The agent is IDE-agnostic. An IntelliJ plugin would call the same HTTP endpoints.
+```yaml
+repos:
+  primary: ./sample_data
+  features_path: src/test/resources/features
+```
 
-**Q: How many scenarios can it handle?**
-A: The mapper processes all scenarios; the prompt caps at 30 to stay within Copilot's context window. See [Limitations](LIMITATIONS.md).
+**Say:** *"To point this at our real codebase, we change `primary` to our actual Java repo path and update the feature file path. That is the only configuration needed. The tool then reads our real scenarios and our real source code."*
 
-**Q: Does it support other languages?**
-A: Currently Java only. Extending to Kotlin or Python would require updates to `code_parser.py` only.
+---
+
+## Common Demo Hiccups and Fixes
+
+| What happened | Quick fix |
+|---|---|
+| "Could not reach agent" error | Go to the agent terminal and check it is still running |
+| Chat shows no similar scenarios | The `sample_data` path is configured — this is expected for a standalone demo |
+| Copilot takes a long time | Normal — first request may be slower due to Copilot warm-up |
+| Output is cut off | Copilot context window limit hit. Tell the audience this is addressed in the Limitations doc |
+| @bdd not in chat | Reload VSCode window and try again |
+
+---
+
+## Audience Questions — Prepared Answers
+
+**"What if our step definitions are in Kotlin/Groovy?"**
+→ The parser currently handles Java. Extending to Kotlin/Groovy is a small change to one file (`bdd_parser.py`) that Copilot can help with.
+
+**"Can it handle 500+ scenarios?"**
+→ The agent processes all of them. The Copilot prompt caps at 30 to stay within the context window. A chunking approach for large suites is a known limitation documented in LIMITATIONS.md.
+
+**"Is our code being sent to OpenAI?"**
+→ Only the structured context (file paths, method names, step text) goes to GitHub Copilot — the same as if you pasted it into a Copilot chat manually. Source code is not uploaded beyond what you already share with Copilot normally.
+
+**"Can we integrate this into CI/CD?"**
+→ Yes. The agent is a plain HTTP API. A CI pipeline can call it with the diff from `git diff origin/main`, get the impact list, and post it as a PR comment.
